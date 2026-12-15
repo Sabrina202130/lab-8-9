@@ -1,4 +1,220 @@
-# SE Frontend Boilerplate
+# Лабораторно-практична робота №8-9. Full-stack інтеграція: розробка UI на базі професійного бойлерплейту
+
+**Студент:** _ПІБ_
+**Група:** _група_
+**Репозиторій:** _посилання на GitHub_
+
+## 1. Мета роботи
+
+Підключити готовий frontend-бойлерплейт (`se-frontend-boilerplate`) до REST API (`se-backend-boilerplate`) та реалізувати повний CRUD для сутності **Category** (категорії каталогу) з використанням сучасного стеку: Axios, TanStack Query, TanStack Router, React Hook Form та Zod.
+
+## 2. Використаний стек
+
+| Технологія | Призначення |
+|---|---|
+| React + Vite + TypeScript | основа застосунку |
+| Axios | HTTP-клієнт з єдиним налаштуванням `baseURL`, заголовка авторизації та обробки помилок |
+| TanStack Query | отримання даних, кешування, мутації, інвалідація кешу |
+| TanStack Router | файлова маршрутизація (`src/routes`) |
+| React Hook Form + Zod | форми та валідація на клієнті |
+| ESLint (strict) | суворі правила типізації бойлерплейту |
+
+## 3. Налаштування середовища
+
+Адреса API задається у файлі `.env.local` (він у `.gitignore`, тому токен не потрапляє до репозиторію):
+
+```
+VITE_API_URL=http://localhost:4000
+VITE_API_AUTH_TOKEN="Bearer <JWT-токен із POST /v1/auth/login>"
+```
+
+Змінну `VITE_API_AUTH_TOKEN` описано в `src/environment.d.ts`, щоб TypeScript знав про її існування:
+
+```ts
+interface ImportMetaEnv {
+	readonly VITE_APP_ENVIRONMENT: string;
+	readonly VITE_API_URL: string;
+	readonly VITE_API_AUTH_TOKEN?: string;
+}
+```
+
+Особливості цього бекенду, які відрізняються від прикладу в методичці:
+
+- маршрути починаються з `/v1`, тому `/v1` додається в `baseURL` на фронтенді;
+- токен приходить у полі `data` відповіді вже зі словом `Bearer`, тому заголовок `Authorization` дорівнює значенню токена без додавання власного `Bearer`;
+- усі відповіді мають вигляд `{ message, data }`;
+- оновлення виконується методом `PATCH`, видалення методом `DELETE`;
+- при створенні та оновленні назва категорії передається в полі `name`, а в відповідях повертається як `categoryName`.
+
+## 4. Реалізація
+
+### 4.1. Налаштування Axios (`src/lib/axios.ts`)
+
+```ts
+import axios, { type AxiosError } from 'axios';
+
+const apiClient = axios.create({
+	baseURL: `${import.meta.env.VITE_API_URL}/v1`,
+	headers: { 'Content-Type': 'application/json' },
+});
+
+const token = import.meta.env.VITE_API_AUTH_TOKEN;
+if (token) {
+	apiClient.defaults.headers.common['Authorization'] = token;
+}
+
+apiClient.interceptors.response.use(
+	(response) => response,
+	(error: AxiosError) => {
+		console.error('API Error:', error.response?.data ?? error.message);
+		return Promise.reject(error);
+	},
+);
+
+export default apiClient;
+```
+
+- `baseURL` дозволяє в запитах писати лише `/categories`.
+- Токен підставляється в усі запити автоматично.
+- Інтерцептор відповіді логує помилки в одному місці та передає їх далі (`Promise.reject`), тому TanStack Query коректно виставляє `isError`.
+
+### 4.2. Типи (`src/features/categories/types.ts`)
+
+```ts
+export interface CategoryProduct {
+	id: number;
+	productName: string;
+	price: number;
+}
+
+export interface Category {
+	id: number;
+	categoryName: string;
+	description: string | null;
+	products: Array<CategoryProduct>;
+}
+
+export interface ApiResponse<T> {
+	message: string;
+	data: T;
+}
+```
+
+### 4.3. Хуки TanStack Query (`src/features/categories/api.ts`)
+
+Файл містить HTTP-функції та чотири хуки:
+
+- `useCategories` (`useQuery`, ключ `['categories']`) отримує список;
+- `useCreateCategory` (`POST /categories`);
+- `useUpdateCategory` (`PATCH /categories/:id`);
+- `useDeleteCategory` (`DELETE /categories/:id`).
+
+Після кожної успішної мутації викликається `queryClient.invalidateQueries({ queryKey: ['categories'] })`, тому список автоматично перезавантажується. Після створення й редагування виконується перехід на `/categories`.
+
+```ts
+export const useCategories = () => useQuery({ queryKey: ['categories'], queryFn: getCategories });
+
+export const useCreateCategory = () => {
+	const queryClient = useQueryClient();
+	const navigate = useNavigate();
+	return useMutation({
+		mutationFn: createCategory,
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: ['categories'] });
+			void navigate({ to: '/categories' });
+		},
+	});
+};
+```
+
+### 4.3.1. Маршрути (TanStack Router)
+
+| Файл | URL | Сторінка |
+|---|---|---|
+| `src/routes/categories/index.tsx` | `/categories` | список категорій |
+| `src/routes/categories/new.tsx` | `/categories/new` | створення |
+| `src/routes/categories/$categoryId.tsx` | `/categories/:categoryId` | редагування |
+
+Дерево маршрутів `routeTree.gen.ts` генерується автоматично під час роботи `pnpm dev`.
+
+### 4.4. Валідація (`src/features/categories/schema.ts`)
+
+```ts
+import { z } from 'zod';
+
+export const categorySchema = z.object({
+	categoryName: z.string().min(3, 'Назва занадто коротка (мінімум 3 символи)'),
+	description: z.string().optional(),
+});
+
+export type CategoryFormData = z.infer<typeof categorySchema>;
+```
+
+Тип форми виводиться зі схеми (`z.infer`), тому правила та тип не дублюються. Форма (`CategoryForm`) використовує `useForm` із `zodResolver` та повторно використовується на сторінках створення й редагування.
+
+### 4.5. Сторінки
+
+- **Список** (`CategoriesListPage`): таблиця категорій (назва, опис, кількість товарів), індикатор завантаження, повідомлення про помилку, кнопки «Створити», «Редагувати», «Видалити» (з підтвердженням `window.confirm`).
+- **Створення** (`CategoryCreatePage`): форма, у запиті поле назви передається як `name`.
+- **Редагування** (`CategoryEditPage`): форма з початковими значеннями. Дані категорії беруться зі списку, бо окремого запиту «отримати категорію за id» у бекенді немає.
+
+## 5. Скріншоти
+
+> Додайте файли зображень у папку `docs/` репозиторію та замініть шляхи нижче.
+
+**5.1. Список категорій**
+
+![Список категорій](docs/list.png)
+
+**5.2. Індикатор завантаження** (DevTools → Network → Slow 3G)
+
+![Завантаження](docs/loading.png)
+
+**5.3. Помилка завантаження (401, неприйнятий токен)**
+
+![Помилка 401](docs/error-401.png)
+
+**5.4. Форма створення з помилкою валідації Zod**
+
+![Валідація](docs/validation.png)
+
+**5.5. Форма редагування**
+
+![Редагування](docs/edit.png)
+
+**5.6. Запити в DevTools → Network** (GET, POST, PATCH, DELETE зі статусами)
+
+![Network](docs/network.png)
+
+## 6. Труднощі та їх вирішення
+
+| Проблема | Причина | Рішення |
+|---|---|---|
+| PowerShell не запускав `npm` та `pnpm` | політика виконання скриптів у Windows | `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` або виклик `pnpm.cmd` |
+| Помилка `401 Unauthorized` | токен закінчився або `.env.local` не перечитано | отримати новий токен через `POST /v1/auth/login`, оновити `.env.local`, перезапустити `pnpm dev` |
+| `Property comes from an index signature` | змінну не описано в типах | додано `VITE_API_AUTH_TOKEN` в `environment.d.ts` |
+| TypeScript не знав шлях `/categories` у `navigate` | `routeTree.gen.ts` не містив маршрут | створено файли маршрутів, генерація під час `pnpm dev` |
+| `Cannot find name 'useNavigate'` / `'Link'` | відсутній імпорт | додано імпорти з `@tanstack/react-router` |
+| Помилки `explicit-function-return-type`, `array-type` | суворі правила ESLint бойлерплейту | явні типи повернення (`ReactElement`), `Array<T>` замість `T[]`, `eslint --fix` |
+| Створення категорії повертало помилку | бекенд очікує поле `name`, а не `categoryName` | на сервер передається `name`, у формі використовується `categoryName` |
+| `Port 5173 is already in use` | dev-сервер уже запущено | зупинити старий процес |
+
+## 7. Висновки
+
+Реалізовано повний CRUD для сутності Category: фронтенд отримує дані з реального REST API через налаштований Axios-клієнт, кешує їх за допомогою TanStack Query та автоматично оновлює список після змін. Файлова маршрутизація дозволила описати сторінки окремими файлами, а Zod разом із React Hook Form забезпечили типобезпечну валідацію форм. Вимога до токена та формат відповідей бекенду врахована в налаштуванні Axios і типах.
+
+Необов'язкове завдання (сторінка входу з Zustand) у цій роботі не виконувалося: токен береться зі змінної середовища.
+
+## 8. Запуск проєкту
+
+```bash
+# бекенд (окремий репозиторій se-backend-boilerplate) має працювати на http://localhost:4000
+pnpm install
+# створіть .env.local із VITE_API_URL та VITE_API_AUTH_TOKEN
+pnpm dev
+```
+
+Застосунок відкривається на `http://localhost:5173`, сторінка категорій `/categories`.# SE Frontend Boilerplate
 
 Шаблон фронтенду для курсу «Конструювання програмного забезпечення»: React 19, TypeScript, Vite, TanStack Router і Query, Zustand, React Hook Form + Zod, Tailwind CSS. Це форк [vite-react-boilerplate](https://github.com/RicardoValdovinos/vite-react-boilerplate) з виправленими помилками (перелік — у кінці інструкції). Пара до нього — бекенд [se-backend-boilerplate](https://github.com/University-of-Intelligent-Technologies/se-backend-boilerplate).
 
