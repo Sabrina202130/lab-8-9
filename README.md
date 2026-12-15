@@ -1,9 +1,5 @@
 # Лабораторно-практична робота №8-9. Full-stack інтеграція: розробка UI на базі професійного бойлерплейту
 
-**Студент:** _ПІБ_
-**Група:** _група_
-**Репозиторій:** _посилання на GitHub_
-
 ## 1. Мета роботи
 
 Підключити готовий frontend-бойлерплейт (`se-frontend-boilerplate`) до REST API (`se-backend-boilerplate`) та реалізувати повний CRUD для сутності **Category** (категорії каталогу) з використанням сучасного стеку: Axios, TanStack Query, TanStack Router, React Hook Form та Zod.
